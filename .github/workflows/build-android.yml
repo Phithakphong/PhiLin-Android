@@ -2,7 +2,7 @@ name: PhiLin Android Cloud Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, test-hybrid-seat-2.2]
   workflow_dispatch:
 
 permissions:
