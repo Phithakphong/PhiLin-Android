@@ -15,6 +15,41 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Validate Tune Studio JavaScript and bundled ECU assets
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib, json, pathlib, zlib
+          java = pathlib.Path('app/src/main/java/com/philin/gps/MainActivity.java').read_text()
+          start = 'static final String TUNE_STUDIO_HTML=String.join("",'
+          assert start in java, 'TUNE STUDIO Java HTML declaration not found'
+          literal = java.split(start, 1)[1].rsplit(');\n}', 1)[0]
+          html = ''.join(json.loads('[' + literal + ']'))
+          assert '<script>' in html and '</script>' in html, 'Tune Studio script missing'
+          js = html.split('<script>', 1)[1].split('</script>', 1)[0]
+          pathlib.Path('/tmp/philin-android-tune-studio.js').write_text(js)
+          assert "modelPick" in js and "openCloud()" in js, 'Vehicle picker binding missing'
+          root = pathlib.Path('app/src/main/assets')
+          models = json.loads((root / 'ecu_catalog.json').read_text())
+          assert len(models) >= 107, 'Offline model catalog truncated'
+          complete = [m for m in models if m.get('hasBin') and m.get('hasXdf')]
+          assert len(complete) >= 82, 'BIN/XDF catalog incomplete'
+          assert any(m.get('id') == 'K90-V03' and m.get('afrProfiles') for m in complete), 'K90-V03 pair missing'
+          shards = [json.loads((root / f'offline_pairs_{i}.json').read_text()) for i in range(8)]
+          verified = set()
+          for model in models:
+              for pair in model.get('afrProfiles', []):
+                  for key in ('binSHA', 'xdfSHA'):
+                      sha = pair[key]
+                      blob = shards[int(sha[0], 16) % 8].get(sha)
+                      assert blob, f'Offline {key} missing for {model["id"]}'
+                      if sha in verified: continue
+                      raw = zlib.decompress(base64.b64decode(blob))
+                      assert hashlib.sha256(raw).hexdigest() == sha, f'Corrupt offline file: {sha}'
+                      verified.add(sha)
+          print(f'TUNE STUDIO JS extracted; {len(models)} models, {len(complete)} complete, {len(verified)} verified files')
+          PY
+          node --check /tmp/philin-android-tune-studio.js
+
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
