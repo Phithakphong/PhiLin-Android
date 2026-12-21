@@ -352,9 +352,51 @@ public class MainActivity extends Activity implements LocationListener {
  void phoneRunsPage(){text(extraPage,ecuTr("บันทึกการวิ่งในโทรศัพท์","Phone run recordings"),20,accent());text(extraPage,simActive?ecuTr("ไฟล์ SIM เท่านั้น • ข้อมูลจำลอง","SIM files only • Synthetic data"):ecuTr("เฟรม BLE ใหม่เท่านั้น • ค่าทดลอง • เปิดแอปไว้","Fresh BLE frames only • Experimental values • Keep app open"),13,-1);runStatus=text(extraPage,"",15,accent());phoneRunStatus();LinearLayout r=pair(extraPage);button(r,ecuTr("เริ่มบันทึก","Start recording"),()->{if(currentPage==18||!telemetryActive()){Toast.makeText(this,ecuTr("เชื่อม ECU ก่อน","Connect ECU first"),Toast.LENGTH_SHORT).show();return;}startPhoneRun();showPage(currentPage);});button(r,ecuTr("หยุดและบันทึก","Stop & save"),()->{stopPhoneRun();showPage(currentPage);});File[] files=(currentPage==18?new File(getFilesDir(),"PhiLinSimRuns"):runFolder()).listFiles((d,n)->n.endsWith(".csv"));if(files==null||files.length==0){text(extraPage,ecuTr("ยังไม่มีไฟล์บันทึก","No recordings"),14,-1);return;}Arrays.sort(files,(a,b)->b.getName().compareTo(a.getName()));for(File f:files){text(extraPage,f.getName(),14,-1);LinearLayout line=pair(extraPage);button(line,ecuTr("ส่งออก CSV","Export CSV"),()->{if(runOut!=null)return;exportRun=f;android.content.Intent i=new android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT);i.addCategory(android.content.Intent.CATEGORY_OPENABLE);i.setType("text/csv");i.putExtra(android.content.Intent.EXTRA_TITLE,f.getName());startActivityForResult(i,85);});button(line,ecuTr("ลบ","Delete"),()->{if(runOut!=null)return;new AlertDialog.Builder(this).setMessage(ecuTr("ลบไฟล์นี้?","Delete this file?")).setPositiveButton(ecuTr("ลบ","Delete"),(d,w)->{if(!f.delete())Toast.makeText(this,ecuTr("ลบไม่สำเร็จ","Delete failed"),Toast.LENGTH_SHORT).show();showPage(currentPage);}).setNegativeButton(ecuTr("ยกเลิก","Cancel"),null).show();});}}
  @Override protected void onActivityResult(int req,int result,android.content.Intent data){super.onActivityResult(req,result,data);if(req==88){if(result==RESULT_OK&&data!=null&&data.getData()!=null)readSeatImage(data.getData());return;}if(req==86){android.webkit.ValueCallback<android.net.Uri[]> cb=tuneChooser;tuneChooser=null;if(cb!=null)cb.onReceiveValue(android.webkit.WebChromeClient.FileChooserParams.parseResult(result,data));return;}if(req!=85)return;File f=exportRun;exportRun=null;if(result!=RESULT_OK||data==null||data.getData()==null||f==null)return;try(InputStream in=new FileInputStream(f);OutputStream dest=getContentResolver().openOutputStream(data.getData(),"w")){if(dest==null)throw new IOException();byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1)dest.write(b,0,n);Toast.makeText(this,ecuTr("ส่งออกสำเร็จ","Exported"),Toast.LENGTH_SHORT).show();}catch(Exception e){Toast.makeText(this,ecuTr("ส่งออกไม่สำเร็จ","Export failed"),Toast.LENGTH_LONG).show();}}
 
+
+ // The Seat OTA secret is never compiled into this APK. Store only an
+ // AES-GCM encrypted credential after the Seat validates it.
+ private javax.crypto.SecretKey seatOTAKey() throws Exception {
+   final String alias="PhiLinSeatOTAKeyV1";
+   java.security.KeyStore ks=java.security.KeyStore.getInstance("AndroidKeyStore");ks.load(null);
+   if(ks.containsAlias(alias))return (javax.crypto.SecretKey)ks.getKey(alias,null);
+   javax.crypto.KeyGenerator gen=javax.crypto.KeyGenerator.getInstance("AES","AndroidKeyStore");
+   gen.init(new android.security.keystore.KeyGenParameterSpec.Builder(alias,
+       android.security.keystore.KeyProperties.PURPOSE_ENCRYPT|android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+       .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+       .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE).build());
+   return gen.generateKey();
+ }
+ private String seatSavedPassword(){
+   String stored=getSharedPreferences("philin_seat_ota",MODE_PRIVATE).getString("cipher","");
+   if(stored==null||stored.isEmpty())return "";
+   try {
+     byte[] raw=android.util.Base64.decode(stored,android.util.Base64.NO_WRAP);
+     if(raw.length<29){seatForgetPassword();return "";}
+     javax.crypto.Cipher cipher=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+     cipher.init(javax.crypto.Cipher.DECRYPT_MODE,seatOTAKey(),new javax.crypto.spec.GCMParameterSpec(128,raw,0,12));
+     cipher.updateAAD("PhiLin.Seat.OTA.v1".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+     return new String(cipher.doFinal(raw,12,raw.length-12),java.nio.charset.StandardCharsets.UTF_8);
+   }catch(Exception e){seatForgetPassword();return "";}
+ }
+ private boolean seatRememberPassword(String pass){
+   if(pass==null||pass.isEmpty())return false;
+   try {
+     javax.crypto.Cipher cipher=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+     cipher.init(javax.crypto.Cipher.ENCRYPT_MODE,seatOTAKey());
+     cipher.updateAAD("PhiLin.Seat.OTA.v1".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+     byte[] iv=cipher.getIV(),payload=cipher.doFinal(pass.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+     byte[] raw=new byte[iv.length+payload.length];
+     System.arraycopy(iv,0,raw,0,iv.length);System.arraycopy(payload,0,raw,iv.length,payload.length);
+     return getSharedPreferences("philin_seat_ota",MODE_PRIVATE).edit().putString("cipher",android.util.Base64.encodeToString(raw,android.util.Base64.NO_WRAP)).commit();
+   }catch(Exception e){return false;}
+ }
+ private void seatForgetPassword(){
+   getSharedPreferences("philin_seat_ota",MODE_PRIVATE).edit().remove("cipher").apply();
+ }
+
  static final int SEAT_OTA_MAX=1966080;
  byte[] seatUpdateImage; String seatUpdateName="",seatUpdateDigest="",seatUpdateState="idle",seatUpdateReply=""; int seatUpdateVersion,seatUpdateHTTP,seatUpdateProgress; boolean seatUpdateBusy;
- EditText seatUpdatePassword;TextView seatUpdateStatus,seatUpdateLabel;ProgressBar seatUpdateBar;Button seatUpdateChoose,seatUpdateSend;
+ EditText seatUpdatePassword;TextView seatUpdateStatus,seatUpdateLabel,seatUpdateSavedHint;ProgressBar seatUpdateBar;Button seatUpdateChoose,seatUpdateSend,seatUpdateForget;
  static int seatImageVersion(byte[] b)throws Exception{
   if(b.length<1024||b.length>SEAT_OTA_MAX||(b[0]&255)!=0xe9||b[12]!=0||b[13]!=0||b[23]!=1||b[1]<1||b[1]>16)return 0;
   int cursor=24,checksum=0xef;
@@ -384,7 +426,13 @@ public class MainActivity extends Activity implements LocationListener {
   text(extraPage,ecuTr("เชื่อม Wi-Fi PhiLin-SEAT-UPDATE ก่อน • แสดงรหัส HTTP เมื่อเกิดข้อผิดพลาด","Join PhiLin-SEAT-UPDATE first • Shows HTTP response on failure"),12,0xffa8c5dc);
   LinearLayout r=pair(extraPage);button(r,ecuTr("เลือกไฟล์เฟิร์มแวร์ .bin","Select firmware .bin"),()->chooseSeatImage());seatUpdateChoose=(Button)r.getChildAt(r.getChildCount()-1);
   seatUpdateLabel=text(extraPage,"",12,0xffc6ebff);seatUpdateLabel.setTextIsSelectable(true);
-  seatUpdatePassword=new EditText(this);seatUpdatePassword.setSingleLine(true);seatUpdatePassword.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);seatUpdatePassword.setTextColor(-1);seatUpdatePassword.setHintTextColor(0xffa8c5dc);seatUpdatePassword.setHint(ecuTr("รหัส OTA (admin)","OTA password (admin)"));extraPage.addView(seatUpdatePassword,new LinearLayout.LayoutParams(-1,-2));
+  seatUpdatePassword=new EditText(this);seatUpdatePassword.setSingleLine(true);seatUpdatePassword.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);seatUpdatePassword.setTextColor(-1);seatUpdatePassword.setHintTextColor(0xffa8c5dc);seatUpdatePassword.setHint(ecuTr("ใส่รหัส OTA ครั้งแรก","Enter OTA password once"));extraPage.addView(seatUpdatePassword,new LinearLayout.LayoutParams(-1,-2));
+  seatUpdateSavedHint=text(extraPage,"",12,0xff34d399);
+  LinearLayout credentialTools=pair(extraPage);
+  button(credentialTools,ecuTr("เปลี่ยนรหัส OTA","Change OTA password"),()->{
+    seatForgetPassword();seatUpdatePassword.setText("");refreshSeatNativeOTA();
+  });
+  seatUpdateForget=(Button)credentialTools.getChildAt(credentialTools.getChildCount()-1);
   LinearLayout send=pair(extraPage);button(send,ecuTr("ส่งเฟิร์มแวร์","Upload firmware"),()->confirmSeatUpload());seatUpdateSend=(Button)send.getChildAt(send.getChildCount()-1);
   seatUpdateBar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);seatUpdateBar.setMax(100);extraPage.addView(seatUpdateBar,new LinearLayout.LayoutParams(-1,dp(12)));
   seatUpdateStatus=text(extraPage,"",13,0xfff7ce83);seatUpdateStatus.setTextIsSelectable(true);refreshSeatNativeOTA();
@@ -409,14 +457,23 @@ public class MainActivity extends Activity implements LocationListener {
   if(currentPage!=13||seatUpdateStatus==null)return;
   seatUpdateLabel.setText(seatUpdateName.isEmpty()?"":seatUpdateName+" • V"+(seatUpdateVersion/100)+"."+(seatUpdateVersion%100)+"\nSHA-256: "+seatUpdateDigest);
   seatUpdateStatus.setText(seatNativeStatus());seatUpdateStatus.setTextColor(seatUpdateState.equals("success")||seatUpdateState.equals("ready")?0xff34d399:0xfff7ce83);seatUpdateBar.setProgress(seatUpdateProgress);seatUpdateBar.setVisibility(seatUpdateBusy?View.VISIBLE:View.GONE);
+  boolean stored=!seatSavedPassword().isEmpty();
+  if(seatUpdateSavedHint!=null)seatUpdateSavedHint.setText(stored?
+    ecuTr("จำรหัส OTA ไว้ในเครื่องแล้ว","OTA password saved securely on this device"):
+    ecuTr("กรอกรหัสครั้งแรก • หลังตรวจสอบสำเร็จแอปจะจำไว้","Enter once • The app saves it after successful authentication"));
+  seatUpdatePassword.setVisibility(stored?View.GONE:View.VISIBLE);
+  if(seatUpdateForget!=null){seatUpdateForget.setVisibility(stored?View.VISIBLE:View.GONE);seatUpdateForget.setEnabled(!seatUpdateBusy);}
   seatUpdateChoose.setEnabled(!seatUpdateBusy);seatUpdatePassword.setEnabled(!seatUpdateBusy);seatUpdateSend.setEnabled(!seatUpdateBusy&&seatUpdateImage!=null&&!seatUpdateState.equals("success")&&!seatUpdateState.equals("uncertain"));
  }
  void confirmSeatUpload(){
   if(seatUpdateBusy||seatUpdateImage==null||seatUpdateVersion==0||seatUpdatePassword==null)return;
-  String pass=seatUpdatePassword.getText().toString();if(pass.isEmpty()){msg(ecuTr("ใส่รหัส OTA ก่อน","Enter OTA password"));return;}
+  String pass=seatSavedPassword();
+  if(pass.isEmpty())pass=seatUpdatePassword.getText().toString();
+  if(pass.isEmpty()){msg(ecuTr("ใส่รหัส OTA ครั้งแรก","Enter OTA password once"));return;}
+  final String authorizedPassword=pass;
   new AlertDialog.Builder(this).setTitle(ecuTr("ยืนยันเฟิร์มแวร์ใต้เบาะ","Confirm seat firmware"))
    .setMessage(ecuTr("ดับเครื่อง เปิดไฟเลี้ยงคงที่ และอยู่ในหน้า OTA ใต้เบาะ • ห้ามตัดไฟขณะส่ง","Engine off, stable power, seat OTA mode • Do not cut power during upload"))
-   .setPositiveButton(ecuTr("อัปเดต","Update"),(d,w)->{seatUpdatePassword.setText("");startSeatUpload(pass);}).setNegativeButton(ecuTr("ยกเลิก","Cancel"),null).show();
+   .setPositiveButton(ecuTr("อัปเดต","Update"),(d,w)->{seatUpdatePassword.setText("");startSeatUpload(authorizedPassword);}).setNegativeButton(ecuTr("ยกเลิก","Cancel"),null).show();
  }
  String readOTAResponse(HttpURLConnection c,int code,int max)throws IOException{
   InputStream raw=code>=400?c.getErrorStream():c.getInputStream();if(raw==null)return "";
@@ -429,9 +486,10 @@ public class MainActivity extends Activity implements LocationListener {
   io.execute(()->{HttpURLConnection c=null;boolean transfer=false;try{
     String auth="Basic "+android.util.Base64.encodeToString(("admin:"+pass).getBytes(java.nio.charset.StandardCharsets.UTF_8),android.util.Base64.NO_WRAP);
     c=conn("http://192.168.4.1/seat-update",true);c.setInstanceFollowRedirects(false);c.setConnectTimeout(12000);c.setReadTimeout(18000);c.setRequestProperty("Authorization",auth);int code=c.getResponseCode();
-    if(code!=200){finishSeatUpload("preflightHTTP",code,"");return;}
+    if(code!=200){if(code==401||code==403)seatForgetPassword();finishSeatUpload("preflightHTTP",code,"");return;}
     String page=readOTAResponse(c,code,65536);c.disconnect();c=null;
     if(!page.contains("PhiLin Seat OTA")||!page.contains("ADV_SEAT V")){finishSeatUpload("wrongTarget",code,"");return;}
+    seatRememberPassword(pass);
     String boundary="PhiLin-"+UUID.randomUUID();
     byte[] prefix=("--"+boundary+"\r\nContent-Disposition: form-data; name=\"firmware\"; filename=\"seat.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII);
     byte[] suffix=("\r\n--"+boundary+"--\r\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII);
