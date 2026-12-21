@@ -27,7 +27,147 @@ public class MainActivity extends Activity implements LocationListener {
  int dash=0; volatile JSONObject dashData=new JSONObject(); boolean dashBusy; NativeDash fullDash;
  void pollHybridGauge(){if(!direct||!seatState.equals("gauge")||hybridBusy)return;if(!gaugeWifi()){dashData=new JSONObject();return;}final int epoch=hybridEpoch;hybridBusy=true;gpsIO.execute(()->{JSONObject value=new JSONObject();HttpURLConnection c=null;try{c=conn(base+"/api/live",true);c.setConnectTimeout(1500);c.setReadTimeout(1800);c.setUseCaches(false);if(c.getResponseCode()==200){try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[1024];int n;while((n=in.read(b))!=-1){if(out.size()+n>32768)throw new IOException("Large response");out.write(b,0,n);}value=new JSONObject(new String(out.toByteArray(),java.nio.charset.StandardCharsets.UTF_8));if(value.optInt("valid")!=1)value=new JSONObject();else if(value.optInt("raw_calibration")==1){if(value.has("afr_estimate"))value.put("afr",value.get("afr_estimate"));else value.remove("afr");if(value.has("isc_raw21"))value.put("isc",value.get("isc_raw21"));value.remove("ign");if(value.optInt("trim_available",0)!=1&&!value.optBoolean("trim_available"))value.remove("trim");}}}}catch(Exception ignored){value=new JSONObject();}finally{if(c!=null)c.disconnect();}final JSONObject received=value;handler.post(()->{hybridBusy=false;if(direct&&seatState.equals("gauge")&&hybridEpoch==epoch){dashData=gaugeWifi()?received:new JSONObject();refreshSeatUI();}});});}
  void pollDash(){if(direct){if(seatState.equals("gauge"))pollHybridGauge();return;}if(dashBusy||!(currentPage==4||currentPage==12))return;dashBusy=true;gpsIO.execute(()->{try{JSONObject received=new JSONObject(new String(request(base+"/api/live",true,null,null),java.nio.charset.StandardCharsets.UTF_8));if(!direct)dashData=received;}catch(Exception e){if(!direct)dashData=new JSONObject();}finally{runOnUiThread(()->{dashBusy=false;if(fullDash!=null)fullDash.invalidate();extraPage.invalidate();});}});}
- class NativeDash extends View { final int index; Paint p=new Paint(3); boolean adjustPreview=false;void setAdjustPreview(boolean b){adjustPreview=b;}@Override protected void onMeasure(int w,int h){if(adjustPreview){int width=MeasureSpec.getSize(w);setMeasuredDimension(width,Math.round(width/1.8f));}else super.onMeasure(w,h);} int[] colors={0xff39d5ff,0xff34d399,0xfffacc15,0xfffb923c,0xffef4444,0xffa78bfa}; NativeDash(int i){super(MainActivity.this);index=i;} void txt(Canvas c,String s,float x,float y,float n,int color){p.setColor(color);p.setTextSize(n);p.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));p.setTextAlign(Paint.Align.CENTER);c.drawText(s,x,y-(p.ascent()+p.descent())/2,p);} String val(String k){JSONObject d=dashData;if(d.optInt("valid")!=1)return "--";if(!direct&&d.optInt("raw_calibration")==1){if(k.equals("afr"))k="afr_estimate";if(k.equals("isc"))k="isc_raw21";if(k.equals("ign")||(k.equals("trim")&&d.optInt("trim_available",0)!=1&&!d.optBoolean("trim_available")))return "--";}double v=d.optDouble(k,Double.NaN);return Double.isFinite(v)?String.format(Locale.US,Arrays.asList("afr","charging_v","ign","trim","inj_ms","o2_v").contains(k)?"%.1f":"%.0f",v):"--";} void tile(Canvas c,String k,String label,float x,float y,float w,float h,int i){p.setColor(colors[i%6]);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1);c.drawRoundRect(x,y,x+w,y+h,6,6,p);p.setStyle(Paint.Style.FILL);txt(c,label,x+w/2,y+h*.23f,10,colors[i%6]);txt(c,val(k),x+w/2,y+h*.65f,20,-1);} @Override protected void onDraw(Canvas c){super.onDraw(c);c.save();c.scale(getWidth()/480f,getHeight()/260f);c.drawColor(0xff060c14);String[] keys={"rpm","coolant_c","charging_v","tps_pct","isc","trim","inj_ms","o2_v","ign"}, labels={"RPM",thai?"น้ำหล่อเย็น":"COOLANT","VOLT","TPS","ISC","TRIM","INJ*","O2*","IGN"};txt(c,new String[]{"CLASSIC SPORT","SPORT DIGITAL","TRACK PERFORMANCE","ENGINE MONITOR","TRACK DAY"}[index],240,13,12,colors[0]);boolean valid=dashData.optInt("valid")==1;txt(c,valid?(dashData.optInt("simulated")==1?"SIM":dashData.optInt("test")==1?"TEST":"LIVE"):"WAIT ECU",425,13,10,valid?colors[1]:colors[3]);double rpm=valid?dashData.optDouble("rpm",0):0;if(index==3){for(int i=0;i<9;i++)tile(c,keys[i],labels[i],7+i%3*156,30+i/3*72,150,65,i);}else if(index<2){float cx=index==0?240:155,cy=125;for(int i=0;i<41;i++){double a=i/40.0*Math.PI*1.5+Math.PI*.75;p.setColor(colors[Math.min(4,i/9)]);p.setAlpha(i*250<=rpm?255:100);p.setStrokeWidth(4);c.drawLine(cx+(float)Math.cos(a)*88,cy+(float)Math.sin(a)*88,cx+(float)Math.cos(a)*73,cy+(float)Math.sin(a)*73,p);}p.setAlpha(255);txt(c,val("speed_kmh"),cx,125,44,-1);txt(c,"KM/H",cx,155,12,colors[0]);txt(c,val("rpm")+" RPM",cx,174,14,colors[1]);for(int i=0;i<3;i++){if(index==0){tile(c,keys[i+1],labels[i+1],7,30+i*69,110,62,i);tile(c,keys[i+4],labels[i+4],363,30+i*69,110,62,i+3);}else tile(c,keys[i+1],labels[i+1],275,30+i*69,195,62,i);}}else{for(int i=0;i<40;i++){p.setColor(colors[Math.min(4,i/9)]);p.setAlpha(i*250<=rpm?255:90);c.drawRoundRect(10+i*11.5f,35,19+i*11.5f,57,2,2,p);}p.setAlpha(255);txt(c,val("rpm"),120,105,45,-1);txt(c,"RPM",120,137,13,colors[3]);txt(c,val("speed_kmh"),355,105,45,-1);txt(c,"KM/H",355,137,13,colors[0]);for(int i=0;i<3;i++)tile(c,index==4&&i==0?"elapsed":keys[i+1],index==4&&i==0?"TIME (s)":labels[i+1],7+i*156,160,150,75,i);}txt(c,"PhiLinapp",240,251,10,colors[0]);c.restore();if(currentPage==4)postInvalidateDelayed(500);}}
+
+ static final String[] DASH_KEYS={"rpm","speed_kmh","coolant_c","charging_v","tps_pct","afr","o2_v","inj_ms","ign","isc","trim","map_kpa","bar_pct","fault_codes","peak_rpm","engage_rpm","bv","lat_c","elapsed","trip_km","fuel_pct"};
+ static final String[] DASH_TH={"RPM","ความเร็ว","น้ำหล่อเย็น °C","โวลต์","TPS %","AFR","O2 V","INJ ms","IGN","ISC","TRIM","MAP kPa","BAR %","รหัสผิดปกติ","PEAK RPM","ENGAGE","BAT V","อุณหภูมิไอดี","เวลา s","ระยะทาง km","น้ำมัน %"};
+ static final String[] DASH_EN={"RPM","SPEED","COOLANT °C","VOLT","TPS %","AFR","O2 V","INJ ms","IGN","ISC","TRIM","MAP kPa","BAR %","FAULTS","PEAK RPM","ENGAGE","BAT V","INTAKE °C","TIME s","TRIP km","FUEL %"};
+ String[] defaultDashSlots(int page){
+    if(page==3)return new String[]{"rpm","coolant_c","charging_v","tps_pct","isc","trim","inj_ms","o2_v","ign"};
+    if(page==0)return new String[]{"coolant_c","charging_v","tps_pct","isc","trim","inj_ms"};
+    if(page==4)return new String[]{"elapsed","charging_v","tps_pct"};
+    return new String[]{"coolant_c","charging_v","tps_pct"};
+ }
+ String dashTitle(String metric){
+    for(int k=0;k<DASH_KEYS.length;k++)if(DASH_KEYS[k].equals(metric))return thai?DASH_TH[k]:DASH_EN[k];
+    return metric.toUpperCase(Locale.ROOT);
+ }
+ String[] readDashSlots(int page){
+    String[] defaults=defaultDashSlots(page);
+    String json=getSharedPreferences("philin_ui",MODE_PRIVATE).getString("dash_slots_v1_"+page,"");
+    try{
+        JSONArray array=new JSONArray(json);
+        if(array.length()!=defaults.length)return defaults;
+        String[] found=new String[defaults.length];
+        for(int i=0;i<found.length;i++){
+            String key=array.optString(i,defaults[i]);boolean known=false;
+            for(String entry:DASH_KEYS)if(entry.equals(key)){known=true;break;}
+            found[i]=known?key:defaults[i];
+        }
+        return found;
+    }catch(Exception ignored){return defaults;}
+ }
+ void storeDashSlots(int page,String[] slots){
+    JSONArray values=new JSONArray();
+    for(String key:slots)values.put(key);
+    getSharedPreferences("philin_ui",MODE_PRIVATE).edit().putString("dash_slots_v1_"+page,values.toString()).apply();
+ }
+ class NativeDash extends View {
+    final int index;final String[] slots;Paint p=new Paint(3);boolean adjustPreview=false;
+    int[] colors={0xff39d5ff,0xff34d399,0xfffacc15,0xfffb923c,0xffef4444,0xffa78bfa};
+    NativeDash(int page){super(MainActivity.this);index=page;slots=readDashSlots(page);setFocusable(true);}
+    void setAdjustPreview(boolean enabled){adjustPreview=enabled;}
+    @Override protected void onMeasure(int w,int h){
+        if(adjustPreview){int width=MeasureSpec.getSize(w);setMeasuredDimension(width,Math.round(width/1.8f));}
+        else super.onMeasure(w,h);
+    }
+    void txt(Canvas c,String str,float x,float y,float size,int col){
+        p.setStyle(Paint.Style.FILL);p.setColor(col);p.setTextSize(size);
+        p.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));p.setTextAlign(Paint.Align.CENTER);
+        c.drawText(str,x,y-(p.ascent()+p.descent())/2,p);
+    }
+    String val(String key){
+        JSONObject d=dashData;
+        if(d.optInt("valid")!=1)return "--";
+        if(key.equals("afr")&&d.optInt("raw_calibration")==1)return "--";
+        if(!direct&&d.optInt("raw_calibration")==1){
+            if(key.equals("isc"))key="isc_raw21";
+            if(key.equals("ign")||(key.equals("trim")&&d.optInt("trim_available",0)!=1&&!d.optBoolean("trim_available")))return "--";
+        }
+        double value=d.optDouble(key,Double.NaN);
+        if(!Double.isFinite(value))return "--";
+        if(key.equals("afr")&&(value<=0||value>30))return "--";
+        String fmt=key.equals("o2_v")?"%.3f":
+            Arrays.asList("afr","charging_v","ign","trim","inj_ms","elapsed","bv","trip_km").contains(key)?"%.1f":"%.0f";
+        return String.format(Locale.US,fmt,value);
+    }
+    float[] tileRect(int slot){
+        if(index==3)return new float[]{7+(slot%3)*156,30+(slot/3)*72,150,65};
+        if(index==0)return slot<3?new float[]{7,30+slot*69,110,62}:new float[]{363,30+(slot-3)*69,110,62};
+        if(index==1)return new float[]{275,30+slot*69,195,62};
+        return new float[]{7+slot*156,160,150,75};
+    }
+    void tile(Canvas canvas,int slot){
+        float[] rect=tileRect(slot);float x=rect[0],y=rect[1],w=rect[2],h=rect[3];
+        int color=colors[slot%colors.length];
+        p.setColor(color);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1);
+        canvas.drawRoundRect(x,y,x+w,y+h,7,7,p);
+        p.setStyle(Paint.Style.FILL);
+        txt(canvas,dashTitle(slots[slot]),x+w/2,y+h*.23f,9,color);
+        String shown=val(slots[slot]);
+        txt(canvas,shown,x+w/2,y+h*.65f,19,-1);
+        if(slots[slot].equals("afr")&&shown.equals("--"))txt(canvas,thai?"ยังไม่ยืนยัน":"UNVERIFIED",x+w/2,y+h*.89f,7,colors[3]);
+    }
+    void selectSlot(int slot){
+        if(slot<0||slot>=slots.length||isFinishing())return;
+        String[] labels=new String[DASH_KEYS.length];int picked=0;
+        for(int i=0;i<labels.length;i++){labels[i]=thai?DASH_TH[i]:DASH_EN[i];if(DASH_KEYS[i].equals(slots[slot]))picked=i;}
+        new AlertDialog.Builder(MainActivity.this)
+            .setTitle(thai?"เลือกข้อมูลช่อง "+(slot+1):"Select tile "+(slot+1)+" metric")
+            .setSingleChoiceItems(labels,picked,(dialog,which)->{
+                slots[slot]=DASH_KEYS[which];storeDashSlots(index,slots);invalidate();dialog.dismiss();
+                if(slots[slot].equals("afr"))Toast.makeText(MainActivity.this,
+                    thai?"AFR ต้องมีแหล่งข้อมูลที่ตรวจสอบแล้ว • O2 ไม่ใช่ AFR จริง":"AFR needs verified data; O2 is not AFR",
+                    Toast.LENGTH_LONG).show();
+            })
+            .setNegativeButton(thai?"ปิด":"Close",null).show();
+    }
+    @Override public boolean onTouchEvent(android.view.MotionEvent event){
+        if(currentPage!=12||adjustPreview||fullDash!=this)return super.onTouchEvent(event);
+        if(event.getActionMasked()==android.view.MotionEvent.ACTION_DOWN)return true;
+        if(event.getActionMasked()==android.view.MotionEvent.ACTION_UP){
+            float x=event.getX()*480/Math.max(1,getWidth()),y=event.getY()*260/Math.max(1,getHeight());
+            for(int slot=0;slot<slots.length;slot++){
+                float[] r=tileRect(slot);
+                if(x>=r[0]&&x<=r[0]+r[2]&&y>=r[1]&&y<=r[1]+r[3]){selectSlot(slot);return true;}
+            }
+            return true;
+        }
+        return true;
+    }
+    @Override protected void onDraw(Canvas c){
+        super.onDraw(c);c.save();c.scale(getWidth()/480f,getHeight()/260f);c.drawColor(0xff060c14);
+        String[] titles={"CLASSIC SPORT","SPORT DIGITAL","TRACK PERFORMANCE","ENGINE MONITOR","TRACK DAY"};
+        txt(c,titles[Math.max(0,Math.min(index,titles.length-1))],240,13,12,colors[0]);
+        boolean valid=dashData.optInt("valid")==1;
+        txt(c,valid?(dashData.optInt("simulated")==1?"SIM":dashData.optInt("test")==1?"TEST":"LIVE"):"WAIT ECU",425,13,10,valid?colors[1]:colors[3]);
+        double rpm=valid?dashData.optDouble("rpm",0):0;
+        if(index==3){for(int i=0;i<slots.length;i++)tile(c,i);}
+        else if(index<2){
+            float cx=index==0?240:155,cy=125;
+            for(int i=0;i<41;i++){
+                double angle=i/40.0*Math.PI*1.5+Math.PI*.75;
+                p.setColor(colors[Math.min(4,i/9)]);p.setAlpha(i*250<=rpm?255:100);
+                p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(4);
+                c.drawLine(cx+(float)Math.cos(angle)*88,cy+(float)Math.sin(angle)*88,
+                          cx+(float)Math.cos(angle)*73,cy+(float)Math.sin(angle)*73,p);
+            }
+            p.setAlpha(255);p.setStyle(Paint.Style.FILL);
+            txt(c,val("speed_kmh"),cx,125,44,-1);txt(c,"KM/H",cx,155,12,colors[0]);txt(c,val("rpm")+" RPM",cx,174,14,colors[1]);
+            for(int i=0;i<slots.length;i++)tile(c,i);
+        }else{
+            for(int i=0;i<40;i++){
+                p.setColor(colors[Math.min(4,i/9)]);p.setAlpha(i*250<=rpm?255:90);p.setStyle(Paint.Style.FILL);
+                c.drawRoundRect(10+i*11.5f,35,19+i*11.5f,57,2,2,p);
+            }
+            p.setAlpha(255);
+            txt(c,val("rpm"),120,105,45,-1);txt(c,"RPM",120,137,13,colors[3]);
+            txt(c,val("speed_kmh"),355,105,45,-1);txt(c,"KM/H",355,137,13,colors[0]);
+            for(int i=0;i<slots.length;i++)tile(c,i);
+        }
+        txt(c,"PhiLinapp",240,251,10,colors[0]);c.restore();
+        if(currentPage==4)postInvalidateDelayed(500);
+    }
+ }
 
  boolean tuneFull=false; LinearLayout tuneTools;
  void showPage(int page){if(simActive&&(page==13||page==15||page==16)){Toast.makeText(this,ecuTr("ออก SIM ก่อนใช้เครื่องมือจริง","Exit SIM before using hardware tools"),Toast.LENGTH_SHORT).show();return;}if(tuneFull){tuneFull=false;setContentView(mainScroll);getWindow().getDecorView().setSystemUiVisibility(0);}setRequestedOrientation(page==1?android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);if(seatMonitorWanted!=(page==16)){seatMonitorWanted=page==16;seatMonitorError=false;if(!seatMonitorWanted)seatPendingCommand=null;}currentPage=page;if(page==0&&seatPanel!=null)seatControls();if(page==12){fullDash=new NativeDash(dash);FrameLayout frame=new FrameLayout(this);frame.addView(fullDash,new FrameLayout.LayoutParams(-1,-1));TextView back=new TextView(this);back.setText("‹");back.setTextSize(27);back.setTextColor(-1);back.setGravity(Gravity.CENTER);back.setContentDescription(ecuTr("กลับไปเลือกหน้าปัด","Back to dashboards"));FrameLayout.LayoutParams bp=new FrameLayout.LayoutParams(dp(48),dp(44),Gravity.TOP|Gravity.LEFT);frame.addView(back,bp);back.setOnClickListener(v->showPage(4));TextView dashLang=new TextView(this);dashLang.setText("TH/EN");dashLang.setTextColor(accent());dashLang.setTextSize(13);dashLang.setGravity(Gravity.CENTER);dashLang.setBackground(surface(0xff192331,10,.45f));FrameLayout.LayoutParams langLayout=new FrameLayout.LayoutParams(dp(86),dp(40),Gravity.TOP|Gravity.RIGHT);langLayout.setMargins(0,dp(5),dp(8),0);frame.addView(dashLang,langLayout);dashLang.setOnClickListener(v->{thai=!thai;getSharedPreferences("philin_ui",MODE_PRIVATE).edit().putBoolean("thai",thai).apply();if(fullDash!=null)fullDash.invalidate();});setContentView(frame);getWindow().getDecorView().setSystemUiVisibility(5894);fullDash.setOnLongClickListener(v->{showPage(4);return true;});pollDash();return;}if(fullDash!=null){fullDash=null;setContentView(mainScroll);getWindow().getDecorView().setSystemUiVisibility(0);}homeMenu.setVisibility(page==0?View.VISIBLE:View.GONE);homeBack.setVisibility(page==0?View.GONE:View.VISIBLE);navPage.setVisibility(page==1?View.VISIBLE:View.GONE);settings.setVisibility(page==2?View.VISIBLE:View.GONE);gpsPage.setVisibility(page==3?View.VISIBLE:View.GONE);extraPage.setVisibility(page>=4?View.VISIBLE:View.GONE);extraPage.removeAllViews();if(simActive&&page>=4)text(extraPage,ecuTr("SIM • เล่น Log เดิม / จำลอง • ไม่ใช่ข้อมูลสด","SIM • Replay / synthetic • Not live"),14,0xffffb454);seatLiveLabel=null;afrSeatLabel=null;afrGraph=null;afrGrid=null;afrCurrent=null;afrTable=null;afrAdvice=null;afrCountLabels=null;afrDetail=null;afrSelected=-1;afrStats=null;afrStatus=null;afrCapture=null;if(gaugeWeb!=null){gaugeWeb.destroy();gaugeWeb=null;}if(page==4){text(extraPage,thai?"เลือกรูปแบบหน้าปัด":"Select dashboard",20,accent());String[] titles=thai?new String[]{"สปอร์ตคลาสสิก","สปอร์ตดิจิทัล","สมรรถนะสนาม","ข้อมูลเครื่องยนต์","โหมดสนาม"}:new String[]{"Classic Sport","Sport Digital","Track Performance","Engine Monitor","Track Day"};LinearLayout r=null;for(int i=0;i<5;i++){final int n=i;if(i%3==0)r=pair(extraPage);LinearLayout card=new LinearLayout(this);card.setOrientation(1);card.setBackground(surface(0xff1b2634,10,0));card.setPadding(dp(6),dp(6),dp(6),dp(6));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(4),dp(4),dp(4),dp(4));r.addView(card,lp);NativeDash preview=new NativeDash(i);preview.setAdjustPreview(true);card.addView(preview,new LinearLayout.LayoutParams(-1,-2));text(card,titles[i],15,-1).setGravity(17);card.setOnClickListener(v->{dash=n;showPage(12);});if(i==4)r.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));}}else if(page==5&&direct){seatLivePage();}else if(page==6&&direct){seatGraphPage();}else if(page==7&&direct){phoneRunsPage();}else if(page==8||page==9||page==10){tuneStudioPage();}else if(page==11){afrLabPage();}else if(page==13){seatUpdatePage();}else if(page==14){phoneRunsPage();}else if(page==15){updateCenterPage();}else if(page==18){phoneRunsPage();}else if(page==17){simPage();}else if(page==16){text(extraPage,"Serial Monitor",20,accent());showSerialMonitor();}else if(page==5||page==7){final String tab=page==12?"dashHome":page==5?"live":"history";gaugeWeb=new android.webkit.WebView(this);gaugeWeb.getSettings().setJavaScriptEnabled(true);gaugeWeb.getSettings().setSupportZoom(false);gaugeWeb.getSettings().setBuiltInZoomControls(false);gaugeWeb.getSettings().setDomStorageEnabled(true);gaugeWeb.setWebViewClient(new android.webkit.WebViewClient(){@Override public void onPageFinished(android.webkit.WebView v,String u){v.evaluateJavascript("if(typeof show==='function')show('"+tab+"'); if(typeof webEnglish!=='undefined'){webEnglish="+(!thai)+";applyWebLanguage();} if('"+tab+"'==='dashHome' && typeof renderDash==='function'){dashPage="+dash+";renderDash();}",null);}});extraPage.addView(gaugeWeb,new LinearLayout.LayoutParams(-1,dp(720)));gaugeWeb.loadUrl(base+"/");}else if(page==9||page==10){ecuLibrary();}else if(page>=4){text(extraPage,thai?"เตรียมเมนูไว้ • ยังไม่เปิดใช้งาน":"Coming soon • Not enabled",18,-1);}mainScroll.scrollTo(0,0);}
@@ -195,7 +335,7 @@ public class MainActivity extends Activity implements LocationListener {
  final Runnable seatPoll=new Runnable(){public void run(){if(!direct||seatGatt==null||seatChar==null)return;long now=SystemClock.elapsedRealtime();if(now-seatReply>3000){seatLost(seatGatt);return;}if(!seatState.equals("gauge")&&!seatState.equals("priority")&&now-seatSample>2000){afrSamples.clear();dashData=new JSONObject();seatState="waiting";refreshSeatUI();}if(seatState.equals("gauge"))pollHybridGauge();if(!stepSeatMonitor()&&!seatReading){try{seatReading=seatGatt.readCharacteristic(seatChar);}catch(Exception e){seatLost(seatGatt);return;}}handler.postDelayed(this,400);}};
  void seatLost(BluetoothGatt g){if(g!=seatGatt)return;resetMonitorLink();hybridEpoch++;afrSamples.clear();stopPhoneRun();handler.removeCallbacks(seatPoll);seatGatt=null;seatChar=null;seatReading=false;try{g.close();}catch(Exception ignored){}dashData=new JSONObject();seatSequence=-1;seatState="lost";seatVersion="--";if(direct&&seatChosen!=null&&seatRetries<3){seatRetries++;BluetoothDevice d=seatChosen;seatState="connecting";handler.postDelayed(()->{if(direct&&seatGatt==null&&seatChosen==d&&seatState.equals("connecting"))connectSeat(d);},2000);}refreshSeatUI();}
  void stopSeat(){boolean wasSim=simActive;handler.removeCallbacks(simTick);resetMonitorLink();hybridEpoch++;afrSamples.clear();stopPhoneRun();direct=false;seatChosen=null;endSeatScan();handler.removeCallbacks(seatPoll);BluetoothGatt g=seatGatt;seatGatt=null;seatChar=null;seatReading=false;if(g!=null){try{g.disconnect();g.close();}catch(Exception ignored){}}dashData=new JSONObject();seatState="off";seatVersion="--";seatSequence=-1;simActive=false;simPaused=false;if(wasSim){clearAFR();seatRPM.clear();}}
- void decodeSeat(byte[] b){if(b==null||b.length!=20||(b[0]&255)!=166){afrSamples.clear();dashData=new JSONObject();seatState="unsupported";refreshSeatUI();return;}int[] a=new int[20];for(int i=0;i<20;i++)a[i]=b[i]&255;seatReply=SystemClock.elapsedRealtime();int ver=a[16]*256+a[17];seatVersion=(ver/100)+"."+(ver%100);monitorVersion=ver;int seq=a[18]*256+a[19];if(ver>=202&&(a[1]&0xc0)!=0){String next=(a[1]&0x80)!=0?"gauge":"priority";if(!next.equals(seatState)){hybridEpoch++;stopPhoneRun();afrSamples.clear();seatRPM.clear();phaseTime=0;steadySince=0;seatSequence=-1;dashData=new JSONObject();seatState=next;}if(next.equals("gauge"))pollHybridGauge();refreshSeatUI();return;}if(seatState.equals("gauge")||seatState.equals("priority")){hybridEpoch++;dashData=new JSONObject();seatSequence=-1;seatSample=0;seatState="waiting";}if((a[1]&1)==0){phaseTime=0;steadySince=0;afrSamples.clear();dashData=new JSONObject();seatSequence=-1;seatState="waiting";refreshSeatUI();return;}double rpm=a[2]*256+a[3],inj=a[10]*256+a[11];boolean newSample=seq!=seatSequence;if(newSample){seatSequence=seq;seatSample=seatReply;seatRPM.add(rpm);if(seatRPM.size()>120)seatRPM.remove(0);}if(seatReply-seatSample>=2000){dashData=new JSONObject();seatState="waiting";refreshSeatUI();return;}try{JSONObject x=new JSONObject().put("valid",1).put("rpm",rpm).put("speed_kmh",a[4]).put("tps_pct",Math.min(100,Math.round(a[5]*100.0/155))).put("isc",a[13]).put("coolant_c",a[7]-40).put("lat_c",a[8]-40);if(a[6]<=125)x.put("map_kpa",a[6]);if(a[9]>=60&&a[9]<=180)x.put("charging_v",a[9]/10.0);if(rpm>0){x.put("inj_ms",inj/250);if((a[1]&2)!=0){x.put("trim",(a[15]/128.0-1)*100);if(a[14]<=51)x.put("o2_v",a[14]*2.5/128);}}if((a[1]&4)!=0&&rpm>0&&inj>0&&a[14]<=51)x.put("afr",20-a[14]*0.17857);dashData=x;seatState="live";if(newSample){sampleAFR(x);appendPhoneRun(x);}}catch(Exception ignored){dashData=new JSONObject();seatState="waiting";}refreshSeatUI();}
+ void decodeSeat(byte[] b){if(b==null||b.length!=20||(b[0]&255)!=166){afrSamples.clear();dashData=new JSONObject();seatState="unsupported";refreshSeatUI();return;}int[] a=new int[20];for(int i=0;i<20;i++)a[i]=b[i]&255;seatReply=SystemClock.elapsedRealtime();int ver=a[16]*256+a[17];seatVersion=(ver/100)+"."+(ver%100);monitorVersion=ver;int seq=a[18]*256+a[19];if(ver>=202&&(a[1]&0xc0)!=0){String next=(a[1]&0x80)!=0?"gauge":"priority";if(!next.equals(seatState)){hybridEpoch++;stopPhoneRun();afrSamples.clear();seatRPM.clear();phaseTime=0;steadySince=0;seatSequence=-1;dashData=new JSONObject();seatState=next;}if(next.equals("gauge"))pollHybridGauge();refreshSeatUI();return;}if(seatState.equals("gauge")||seatState.equals("priority")){hybridEpoch++;dashData=new JSONObject();seatSequence=-1;seatSample=0;seatState="waiting";}if((a[1]&1)==0){phaseTime=0;steadySince=0;afrSamples.clear();dashData=new JSONObject();seatSequence=-1;seatState="waiting";refreshSeatUI();return;}double rpm=a[2]*256+a[3],inj=a[10]*256+a[11];boolean newSample=seq!=seatSequence;if(newSample){seatSequence=seq;seatSample=seatReply;seatRPM.add(rpm);if(seatRPM.size()>120)seatRPM.remove(0);}if(seatReply-seatSample>=2000){dashData=new JSONObject();seatState="waiting";refreshSeatUI();return;}try{JSONObject x=new JSONObject().put("valid",1).put("rpm",rpm).put("speed_kmh",a[4]).put("tps_pct",Math.min(100,Math.round(a[5]*100.0/155))).put("isc",a[13]).put("coolant_c",a[7]-40).put("lat_c",a[8]-40);if(a[6]<=125)x.put("map_kpa",a[6]);if(a[9]>=60&&a[9]<=180)x.put("charging_v",a[9]/10.0);if(rpm>0){x.put("inj_ms",inj/250);if((a[1]&2)!=0){x.put("trim",(a[15]/128.0-1)*100);if(a[14]<=51)x.put("o2_v",a[14]*2.5/128);}}/* No calibrated AFR from narrowband O2 in the seat snapshot; keep only o2_v. */dashData=x;seatState="live";if(newSample){sampleAFR(x);appendPhoneRun(x);}}catch(Exception ignored){dashData=new JSONObject();seatState="waiting";}refreshSeatUI();}
  void updateSeatRunLabel(){if(seatRunLabel!=null){seatRunLabel.setVisibility(runOut!=null?View.VISIBLE:View.GONE);seatRunLabel.setText(ecuTr("กำลังบันทึก ","Recording ")+runCount+ecuTr(" ตัวอย่าง"," samples"));}}
  void refreshSeatUI(){refreshMonitorStatus();updateSeatRunLabel();if(seatLiveLabel!=null)seatLiveLabel.setText(seatLabelText());if(afrSeatLabel!=null)afrSeatLabel.setText(seatLabelText());if(seatLabel!=null){seatLabel.setText(seatLabelText()+(direct?" • V"+seatVersion:""));seatLabel.setTextColor(seatState.equals("live")?0xff34d399:accent());}if(currentPage==0&&(seatState.equals("lost")||seatState.equals("bluetooth")))seatControls();if(currentPage==12&&fullDash!=null)fullDash.invalidate();if(currentPage==4)refreshDashChildren(extraPage);if(currentPage==5&&direct&&seatValues!=null)fillSeatValues();if(currentPage==6&&seatGraph!=null)seatGraph.invalidate();if(currentPage==6||currentPage==11)refreshAFR();}
  void refreshDashChildren(View v){if(v instanceof NativeDash)v.invalidate();if(v instanceof android.view.ViewGroup){android.view.ViewGroup g=(android.view.ViewGroup)v;for(int i=0;i<g.getChildCount();i++)refreshDashChildren(g.getChildAt(i));}}
