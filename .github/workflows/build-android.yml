@@ -58,6 +58,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Test AFR proxy decoder
+        run: python3 tests/afr_proxy_test.py
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
