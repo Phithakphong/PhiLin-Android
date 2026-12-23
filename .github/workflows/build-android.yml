@@ -2,7 +2,7 @@ name: PhiLin Android Cloud Build
 
 on:
   push:
-    branches: [main, test-hybrid-seat-2.2, tune-studio-v1, live-tune-step1]
+    branches: [main, test-hybrid-seat-2.2, tune-studio-v1, live-tune-step1, ui-parity-home-v1]
   workflow_dispatch:
 
 permissions:
