@@ -1,4 +1,4 @@
 plugins { id 'com.android.application' }
 android { namespace 'com.philin.gps'; compileSdk 35
- defaultConfig { applicationId 'com.philin.gps'; minSdk 26; targetSdk 34; versionCode 61; versionName '1.8.41' }
+ defaultConfig { applicationId 'com.philin.gps'; minSdk 26; targetSdk 34; versionCode 62; versionName '1.8.42' }
 }
